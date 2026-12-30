@@ -1,0 +1,52 @@
+name: Build Android libtinyasr.so
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Cargo.toml'
+      - 'src/**'
+      - 'include/**'
+      - '.github/workflows/build-android.yml'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Android .so (16 KB page-aligned)
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          NDK_PATH="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "Using NDK at: $NDK_PATH"
+          cargo ndk --ndk "$NDK_PATH" -t arm64-v8a -t x86_64 -o dist/jniLibs build --release --features c-api
+          mkdir -p dist/include
+          cp include/*.h dist/include/
+          cp LICENSE dist/LICENSE
+
+      - name: Verify sizes and 16 KB alignment
+        run: |
+          ls -lh dist/jniLibs/arm64-v8a/libtinyasr.so dist/jniLibs/x86_64/libtinyasr.so
+          echo "--- arm64-v8a LOAD segments ---"
+          readelf -l dist/jniLibs/arm64-v8a/libtinyasr.so | grep -A1 LOAD
+
+      - name: Upload jniLibs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-android-jniLibs
+          path: dist/
+          retention-days: 90
